@@ -1,0 +1,4 @@
+# Native Windows desktop runtime (embedded WebView2 window)
+pywebview>=5.0,<7.0
+pythonnet>=3.0
+clr_loader>=0.2

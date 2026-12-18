@@ -1,0 +1,95 @@
+name: Build Windows EXE and Installer
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - feature/adaptive-learning
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: EnglishMaster_A1_A2_Windows/EnglishMaster_A1_A2
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install native desktop dependencies
+        run: python -m pip install --upgrade pip pyinstaller -r requirements.txt
+
+      - name: Download Microsoft WebView2 Evergreen Bootstrapper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "assets\MicrosoftEdgeWebview2Setup.exe"
+          if (!(Test-Path "assets\MicrosoftEdgeWebview2Setup.exe") -or (Get-Item "assets\MicrosoftEdgeWebview2Setup.exe").Length -lt 100000) {
+            throw "Microsoft WebView2 bootstrapper download is missing or incomplete."
+          }
+
+      - name: Validate JavaScript and Python syntax
+        shell: pwsh
+        run: |
+          node --check app/app.js
+          node --check app/curriculum_a1.js
+          node --check app/curriculum_a2.js
+          node --check app/extras_data.js
+          python -m py_compile main.py
+
+      - name: Build native desktop EXE
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name EnglishMaster_A1_A2 --icon assets\icon.ico --add-data "app;app" --add-data "assets\MicrosoftEdgeWebview2Setup.exe;assets" --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import clr --hidden-import webview.platforms.edgechromium main.py
+
+      - name: Verify portable EXE
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist\EnglishMaster_A1_A2.exe")) {
+            throw "PyInstaller did not create dist\EnglishMaster_A1_A2.exe"
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            throw "Inno Setup compiler was not found at $iscc"
+          }
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path "release\EnglishMaster_A1_A2_Setup.exe")) {
+            throw "Inno Setup failed to create the Windows installer."
+          }
+
+      - name: Upload portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: EnglishMaster_A1_A2_Portable_EXE
+          path: EnglishMaster_A1_A2_Windows/EnglishMaster_A1_A2/dist/EnglishMaster_A1_A2.exe
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: EnglishMaster_A1_A2_Installer
+          path: EnglishMaster_A1_A2_Windows/EnglishMaster_A1_A2/release/EnglishMaster_A1_A2_Setup.exe

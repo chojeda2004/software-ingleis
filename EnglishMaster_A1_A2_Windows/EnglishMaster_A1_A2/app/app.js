@@ -17,7 +17,10 @@
     masteredVocab: {},      // { "a1-1:0": true }
     placementBest: null,
     finalExamBest: null,
-    finalExamDate: null
+    finalExamDate: null,
+    srs: {},                 // { vocabKey: { dueAt, interval, ease, repetitions, lastReviewed } }
+    activityLog: {},         // { "YYYY-MM-DD": { reviews, newCards, exercises } }
+    dailyGoal: 5
   });
 
   let state = defaultState();
@@ -28,6 +31,13 @@
   let fcFilter = "all";
   let fcIndex = 0;
   let fcFlipped = false;
+  let reviewRevealed = false;
+  let speakingLevel = "all";
+  let speakingPromptIndex = 0;
+  let speakingRecorder = null;
+  let speakingStream = null;
+  let speakingChunks = [];
+  let speakingAudioUrl = null;
   let fcDeck = [];
   let verbSearch = "";
   let verbGroup = "all";
@@ -115,6 +125,23 @@
       } catch (_) {}
     }
     state = Object.assign(defaultState(), loaded || {});
+    state.srs = state.srs && typeof state.srs === "object" ? state.srs : {};
+    state.activityLog = state.activityLog && typeof state.activityLog === "object" ? state.activityLog : {};
+    state.dailyGoal = Math.max(5, Math.min(30, Number(state.dailyGoal) || 5));
+
+    // Migración compatible: las palabras que ya estaban marcadas como dominadas
+    // pasan al sistema nuevo con su primer repaso programado para mañana.
+    Object.keys(state.masteredVocab || {}).forEach(key => {
+      if (state.masteredVocab[key] && !state.srs[key]) {
+        state.srs[key] = {
+          interval: 1,
+          ease: 2.5,
+          repetitions: 1,
+          dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          lastReviewed: null
+        };
+      }
+    });
     applyPreferences();
   }
 
@@ -212,6 +239,9 @@
   }
 
   function navigate(view, modId) {
+    if (currentView === "speaking" && view !== "speaking" && speakingRecorder && speakingRecorder.state === "recording") {
+      speakingRecorder.stop();
+    }
     currentView = view;
     if (modId) {
       currentModuleId = modId;
@@ -241,9 +271,15 @@
       titleEl.textContent = `${mod.code} · ${mod.title}`;
       main.innerHTML = renderModuleView(mod);
     } else if (currentView === "flashcards") {
-      titleEl.textContent = "Laboratorio de Flashcards (Repetición Espaciada)";
+      titleEl.textContent = "Laboratorio de Flashcards";
       buildFlashcardDeck();
       main.innerHTML = renderFlashcardsView();
+    } else if (currentView === "review") {
+      titleEl.textContent = "Repaso Inteligente · Memoria Espaciada";
+      main.innerHTML = renderReviewView();
+    } else if (currentView === "speaking") {
+      titleEl.textContent = "Speaking Studio · Práctica Oral";
+      main.innerHTML = renderSpeakingView();
     } else if (currentView === "phonetics") {
       titleEl.textContent = "Laboratorio de Fonética y Pronunciación IPA";
       main.innerHTML = renderPhoneticsView();
@@ -259,9 +295,344 @@
     }
   }
 
+
+  // --- Adaptive Learning: spaced repetition and daily activity ---
+  const DAILY_NEW_LIMIT = 5;
+
+  function localDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function getTodayActivity() {
+    const key = localDateKey();
+    if (!state.activityLog[key]) state.activityLog[key] = { reviews: 0, newCards: 0, exercises: 0 };
+    return state.activityLog[key];
+  }
+
+  function recordActivity(kind, isNew = false) {
+    const today = getTodayActivity();
+    if (kind === "review") {
+      today.reviews = (today.reviews || 0) + 1;
+      if (isNew) today.newCards = (today.newCards || 0) + 1;
+    } else if (kind === "exercise") {
+      today.exercises = (today.exercises || 0) + 1;
+    }
+  }
+
+  function getVocabularyEntries() {
+    return ALL_MODULES.flatMap(mod => mod.vocab.map((v, idx) => ({
+      ...v,
+      key: `${mod.id}:${idx}`,
+      modId: mod.id,
+      modCode: mod.code,
+      level: mod.level
+    })));
+  }
+
+  function getReviewQueue() {
+    const now = Date.now();
+    const entries = getVocabularyEntries();
+    const due = entries
+      .filter(item => state.srs[item.key] && Date.parse(state.srs[item.key].dueAt) <= now)
+      .sort((a, b) => Date.parse(state.srs[a.key].dueAt) - Date.parse(state.srs[b.key].dueAt))
+      .map(item => ({ ...item, isNew: false }));
+
+    const today = getTodayActivity();
+    const remainingNew = Math.max(0, DAILY_NEW_LIMIT - (today.newCards || 0));
+    const fresh = entries
+      .filter(item => !state.srs[item.key])
+      .slice(0, remainingNew)
+      .map(item => ({ ...item, isNew: true }));
+
+    return [...due, ...fresh];
+  }
+
+  function getReviewStats() {
+    const today = getTodayActivity();
+    const now = Date.now();
+    const dueCount = Object.values(state.srs).filter(item => item && Date.parse(item.dueAt) <= now).length;
+    const newCount = getVocabularyEntries().filter(item => !state.srs[item.key]).length;
+    return {
+      dueCount,
+      newCount,
+      reviewedToday: today.reviews || 0,
+      newToday: today.newCards || 0,
+      dailyGoal: state.dailyGoal || 10
+    };
+  }
+
+  function getStudyStreak() {
+    const today = new Date();
+    const todayKey = localDateKey(today);
+    const hasToday = (state.activityLog[todayKey]?.reviews || 0) + (state.activityLog[todayKey]?.exercises || 0) > 0;
+    const cursor = new Date(today);
+    if (!hasToday) cursor.setDate(cursor.getDate() - 1);
+
+    let streak = 0;
+    for (let i = 0; i < 366; i++) {
+      const key = localDateKey(cursor);
+      const activity = state.activityLog[key];
+      if (!activity || ((activity.reviews || 0) + (activity.exercises || 0) === 0)) break;
+      streak++;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return streak;
+  }
+
+  function scheduleVocabularyReview(item, rating) {
+    const previous = state.srs[item.key] || {
+      interval: 0,
+      ease: 2.5,
+      repetitions: 0,
+      dueAt: new Date().toISOString(),
+      lastReviewed: null
+    };
+
+    let ease = Number(previous.ease) || 2.5;
+    let repetitions = Number(previous.repetitions) || 0;
+    let interval = Number(previous.interval) || 0;
+
+    if (rating === "again") {
+      repetitions = 0;
+      interval = 15 / (24 * 60); // vuelve a aparecer tras 15 minutos
+      ease = Math.max(1.3, ease - 0.2);
+      delete state.masteredVocab[item.key];
+    } else if (rating === "hard") {
+      interval = repetitions === 0 ? 1 : Math.max(1, Math.round(interval * 1.2));
+      repetitions += 1;
+      ease = Math.max(1.3, ease - 0.15);
+    } else if (rating === "good") {
+      interval = repetitions === 0 ? 1 : repetitions === 1 ? 3 : Math.max(1, Math.round(interval * ease));
+      repetitions += 1;
+    } else if (rating === "easy") {
+      interval = repetitions === 0 ? 3 : Math.max(2, Math.ceil(interval * ease * 1.3));
+      repetitions += 1;
+      ease = Math.min(3.0, ease + 0.15);
+    }
+
+    const due = new Date(Date.now() + interval * 24 * 60 * 60 * 1000);
+    state.srs[item.key] = {
+      interval,
+      ease: Number(ease.toFixed(2)),
+      repetitions,
+      dueAt: due.toISOString(),
+      lastReviewed: new Date().toISOString()
+    };
+
+    if (repetitions >= 3 && rating !== "again") state.masteredVocab[item.key] = true;
+
+    recordActivity("review", item.isNew);
+    const xp = rating === "easy" ? 7 : rating === "good" ? 5 : rating === "hard" ? 2 : 0;
+    if (xp) state.xp += xp;
+  }
+
+  function renderReviewView() {
+    const stats = getReviewStats();
+    const queue = getReviewQueue();
+    const goalPct = Math.min(100, Math.round((stats.reviewedToday / stats.dailyGoal) * 100));
+    const card = queue[0];
+
+    const header = `<div class="card review-summary">
+      <div class="review-summary-top">
+        <div>
+          <span class="review-eyebrow">ENTRENAMIENTO DIARIO</span>
+          <h2>Repaso inteligente</h2>
+          <p>Las palabras aparecen de nuevo según tu memoria y la dificultad que les asignes.</p>
+        </div>
+        <div class="review-streak"><strong>🔥 ${getStudyStreak()}</strong><span>días de racha</span></div>
+      </div>
+      <div class="review-stats">
+        <div><strong>${stats.dueCount}</strong><span>Por repasar</span></div>
+        <div><strong>${stats.newCount}</strong><span>Palabras nuevas</span></div>
+        <div><strong>${stats.reviewedToday}/${stats.dailyGoal}</strong><span>Objetivo diario</span></div>
+      </div>
+      <div class="review-goal-track"><div style="width:${goalPct}%"></div></div>
+      <div class="review-goal-caption">${goalPct >= 100 ? "¡Objetivo diario completado!" : `Has completado ${goalPct}% de tu objetivo de hoy.`}</div>
+    </div>`;
+
+    if (!card) {
+      const waiting = stats.dueCount > 0
+        ? "Has terminado las tarjetas disponibles en esta sesión."
+        : "No tienes repasos pendientes por ahora. Vuelve cuando toque tu siguiente revisión.";
+      return `<div class="container">${header}
+        <div class="card review-empty">
+          <div class="review-empty-icon">🎉</div>
+          <h2>¡Buen trabajo!</h2>
+          <p>${waiting}</p>
+          <p class="muted">Puedes continuar con tus módulos, lecturas y ejercicios mientras las palabras se preparan para su siguiente repaso.</p>
+          <button class="btn btn-primary" data-goto="dashboard">Volver al panel</button>
+        </div>
+      </div>`;
+    }
+
+    const schedule = state.srs[card.key];
+    const label = card.isNew ? "PALABRA NUEVA" : "REPASO PROGRAMADO";
+    const answer = reviewRevealed ? `
+      <div class="review-answer">
+        <div class="review-meaning">${esc(card.es)}</div>
+        <div class="review-example">“${esc(card.ex)}”</div>
+        <button class="speak-btn" data-speak="${esc(card.ex)}">🔊 Escuchar ejemplo</button>
+      </div>
+      <div class="review-question">¿Qué tan fácil fue recordar esta palabra?</div>
+      <div class="review-ratings">
+        <button class="review-rating again" data-review-rating="again"><strong>Otra vez</strong><span>Olvidada</span></button>
+        <button class="review-rating hard" data-review-rating="hard"><strong>Difícil</strong><span>Con esfuerzo</span></button>
+        <button class="review-rating good" data-review-rating="good"><strong>Bien</strong><span>Recordada</span></button>
+        <button class="review-rating easy" data-review-rating="easy"><strong>Fácil</strong><span>Sin esfuerzo</span></button>
+      </div>` : `
+      <div class="review-hidden-hint">Intenta recordar el significado antes de revelar la respuesta.</div>
+      <button class="btn btn-primary review-reveal" id="review-reveal-btn">Mostrar significado</button>`;
+
+    return `<div class="container">
+      ${header}
+      <div class="review-card-wrap">
+        <div class="review-word-card">
+          <div class="review-card-top"><span class="badge ${card.level === "A1" ? "badge-a1" : "badge-a2"}">${esc(card.modCode)} · ${esc(card.level)}</span><span class="review-eyebrow">${label}</span></div>
+          <div class="review-word">${esc(card.en)}</div>
+          <div class="review-ipa">${esc(card.ipa || "")}</div>
+          <button class="speak-btn" data-speak="${esc(card.en)}">🔊 Escuchar palabra</button>
+          ${answer}
+          <div class="review-card-foot">${schedule ? `Repasos completados: ${schedule.repetitions || 0} · Próximo intervalo: ${(schedule.interval || 0) < 1 ? Math.round((schedule.interval || 0) * 1440) + " min" : (schedule.interval || 0) + " días"}` : "Primera vez que estudias esta tarjeta"}</div>
+        </div>
+      </div>
+      <div class="review-session-note">Se presentan primero las palabras vencidas y luego hasta ${DAILY_NEW_LIMIT} palabras nuevas al día.</div>
+    </div>`;
+  }
+
+
+  // --- Speaking Studio: local recording and self-comparison ---
+  function getSpeakingPrompts() {
+    return ALL_MODULES.flatMap(mod => mod.vocab.map(v => ({
+      en: v.ex,
+      es: v.es,
+      ipa: v.ipa,
+      word: v.en,
+      modCode: mod.code,
+      level: mod.level
+    })));
+  }
+
+  function getVisibleSpeakingPrompts() {
+    return getSpeakingPrompts().filter(item => speakingLevel === "all" || item.level === speakingLevel);
+  }
+
+  function clearSpeakingAudio() {
+    if (speakingAudioUrl) URL.revokeObjectURL(speakingAudioUrl);
+    speakingAudioUrl = null;
+  }
+
+  async function startSpeakingRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      showToast("Tu navegador no permite grabar audio en esta ventana. Prueba con Edge o Chrome actualizado.");
+      return;
+    }
+    try {
+      speakingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      speakingChunks = [];
+      const recorder = new MediaRecorder(speakingStream);
+      speakingRecorder = recorder;
+      recorder.addEventListener("dataavailable", event => {
+        if (event.data && event.data.size > 0) speakingChunks.push(event.data);
+      });
+      recorder.addEventListener("error", () => {
+        if (speakingStream) speakingStream.getTracks().forEach(track => track.stop());
+        speakingStream = null;
+        speakingRecorder = null;
+        showToast("No se pudo completar la grabación.");
+        renderMain();
+      });
+      recorder.addEventListener("stop", () => {
+        if (speakingStream) speakingStream.getTracks().forEach(track => track.stop());
+        speakingStream = null;
+        const mimeType = speakingChunks[0]?.type || recorder.mimeType || "audio/webm";
+        const blob = new Blob(speakingChunks, { type: mimeType });
+        clearSpeakingAudio();
+        speakingAudioUrl = URL.createObjectURL(blob);
+        speakingRecorder = null;
+        recordActivity("exercise");
+        saveState();
+        renderMain();
+        showToast("Grabación lista. Escúchate y compárala con el modelo.");
+      });
+      recorder.start();
+      renderMain();
+      showToast("Grabando… Lee la frase en voz alta.");
+    } catch (error) {
+      if (speakingStream) speakingStream.getTracks().forEach(track => track.stop());
+      speakingStream = null;
+      speakingRecorder = null;
+      showToast(error && error.name === "NotAllowedError"
+        ? "No concediste permiso para usar el micrófono."
+        : "No se pudo acceder al micrófono.");
+    }
+  }
+
+  function renderSpeakingView() {
+    const prompts = getVisibleSpeakingPrompts();
+    if (!prompts.length) return `<div class="container"><div class="card">No hay frases disponibles en este nivel.</div></div>`;
+    if (speakingPromptIndex >= prompts.length) speakingPromptIndex = 0;
+    const item = prompts[speakingPromptIndex];
+    const isRecording = Boolean(speakingRecorder && speakingRecorder.state === "recording");
+    const promptOptions = prompts.map((p, idx) =>
+      `<option value="${idx}" ${idx === speakingPromptIndex ? "selected" : ""}>${esc(p.modCode)} · ${esc(p.word)}</option>`
+    ).join("");
+
+    return `<div class="container">
+      <div class="card speaking-intro">
+        <div>
+          <span class="review-eyebrow">PRÁCTICA ORAL</span>
+          <h2>Speaking Studio</h2>
+          <p>Escucha, pronuncia, graba tu voz y compárala con el ejemplo. Practica sin enviar grabaciones a servidores.</p>
+        </div>
+        <div class="speaking-mic-icon">🎙️</div>
+      </div>
+      <div class="card">
+        <div class="speaking-selectors">
+          <label>Nivel
+            <select class="text-input" id="speaking-level-select" ${isRecording ? "disabled" : ""}>
+              <option value="all" ${speakingLevel === "all" ? "selected" : ""}>Todos los niveles</option>
+              <option value="A1" ${speakingLevel === "A1" ? "selected" : ""}>A1</option>
+              <option value="A2" ${speakingLevel === "A2" ? "selected" : ""}>A2</option>
+            </select>
+          </label>
+          <label>Frase de práctica
+            <select class="text-input" id="speaking-prompt-select" ${isRecording ? "disabled" : ""}>${promptOptions}</select>
+          </label>
+        </div>
+        <div class="speaking-prompt">
+          <div class="review-card-top"><span class="badge ${item.level === "A1" ? "badge-a1" : "badge-a2"}">${esc(item.modCode)} · ${esc(item.level)}</span><span class="review-eyebrow">LEE EN VOZ ALTA</span></div>
+          <div class="speaking-word">${esc(item.word)}</div>
+          <div class="review-ipa">${esc(item.ipa || "")}</div>
+          <div class="speaking-sentence">“${esc(item.en)}”</div>
+          <div class="speaking-translation">${esc(item.es)}</div>
+          <button class="btn btn-outline" data-speak="${esc(item.en)}">🔊 Escuchar pronunciación modelo</button>
+        </div>
+        <div class="speaking-controls">
+          <button class="btn btn-primary" id="speaking-record-btn" ${isRecording ? "disabled" : ""}>● Empezar a grabar</button>
+          <button class="btn btn-outline" id="speaking-stop-btn" ${isRecording ? "" : "disabled"}>■ Detener grabación</button>
+          <button class="btn btn-outline" id="speaking-next-btn" ${isRecording ? "disabled" : ""}>Siguiente frase →</button>
+        </div>
+        ${isRecording ? '<div class="speaking-status"><span class="recording-dot"></span> Grabando desde tu micrófono…</div>' : ""}
+        <div class="speaking-playback">
+          <strong>Tu grabación</strong>
+          ${speakingAudioUrl ? `<audio controls preload="metadata" src="${esc(speakingAudioUrl)}"></audio>` : '<p class="muted">Todavía no has grabado esta frase. Tu audio aparecerá aquí al detener la grabación.</p>'}
+        </div>
+      </div>
+      <div class="cefr-box"><strong>Cómo practicar:</strong> 1) escucha el modelo; 2) repite intentando copiar los sonidos y el ritmo; 3) graba tu voz; 4) escucha ambas versiones y repite. La aplicación no califica automáticamente tu pronunciación.</div>
+    </div>`;
+  }
+
+  // --- End Speaking Studio ---
+
+  // --- End Adaptive Learning ---
+
   // 1. Dashboard
   function renderDashboard() {
     const t = getTotals();
+    const reviewStats = getReviewStats();
     const nextMod = ALL_MODULES.find(m => !isModuleComplete(m)) || ALL_MODULES[0];
     const renderCards = (mods) => mods.map(m => {
       const solved = getModuleSolvedCount(m);
@@ -284,8 +655,18 @@
         <div class="hero-actions">
           <button class="btn btn-gold" data-open-mod="${esc(nextMod.id)}">▶ Continuar: ${esc(nextMod.code)}</button>
           <button class="btn btn-ghost" data-goto="placement">🧭 Hacer Examen Diagnóstico</button>
+          <button class="btn btn-ghost" data-goto="review">🧠 Repaso inteligente</button>
           <button class="btn btn-ghost" data-goto="flashcards">🗂️ Practicar Flashcards</button>
         </div>
+      </div>
+
+      <div class="card review-dashboard-card">
+        <div>
+          <span class="review-eyebrow">TU SIGUIENTE PASO</span>
+          <h2>Entrena tu memoria todos los días</h2>
+          <p>${reviewStats.dueCount} palabras listas para repasar · ${reviewStats.newCount} palabras nuevas disponibles</p>
+        </div>
+        <button class="btn btn-primary" data-goto="review">Comenzar repaso →</button>
       </div>
 
       <div class="stats-grid">
@@ -556,6 +937,7 @@
       const key = `${mod.id}:${idx}`;
       if (!state.solvedExercises[key]) {
         state.solvedExercises[key] = true;
+        recordActivity("exercise");
         state.xp += 15;
         if (getModuleSolvedCount(mod) >= Math.ceil(mod.exercises.length * 0.8) && !state.completedModules[mod.id]) {
           state.completedModules[mod.id] = true;
@@ -854,6 +1236,46 @@
       return;
     }
 
+    if (e.target.id === "speaking-record-btn") {
+      startSpeakingRecording();
+      return;
+    }
+
+    if (e.target.id === "speaking-stop-btn") {
+      if (speakingRecorder && speakingRecorder.state === "recording") speakingRecorder.stop();
+      return;
+    }
+
+    if (e.target.id === "speaking-next-btn") {
+      const prompts = getVisibleSpeakingPrompts();
+      if (speakingRecorder && speakingRecorder.state === "recording") {
+        showToast("Detén la grabación antes de cambiar de frase.");
+        return;
+      }
+      speakingPromptIndex = (speakingPromptIndex + 1) % Math.max(1, prompts.length);
+      clearSpeakingAudio();
+      renderMain();
+      return;
+    }
+
+    if (e.target.id === "review-reveal-btn") {
+      reviewRevealed = true;
+      renderMain();
+      return;
+    }
+
+    const reviewRating = e.target.closest("[data-review-rating]");
+    if (reviewRating) {
+      const item = getReviewQueue()[0];
+      if (!item || !reviewRevealed) return;
+      scheduleVocabularyReview(item, reviewRating.getAttribute("data-review-rating"));
+      reviewRevealed = false;
+      saveState();
+      showToast("Repaso guardado. ¡Seguimos!");
+      renderMain();
+      return;
+    }
+
     const vocabToggle = e.target.closest("[data-toggle-vocab]");
     if (vocabToggle) {
       const k = vocabToggle.getAttribute("data-toggle-vocab");
@@ -861,8 +1283,13 @@
         delete state.masteredVocab[k];
       } else {
         state.masteredVocab[k] = true;
+        state.srs[k] = state.srs[k] || {
+          interval: 1, ease: 2.5, repetitions: 1,
+          dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          lastReviewed: new Date().toISOString()
+        };
         state.xp += 5;
-        showToast("⭐ Palabra dominada (+5 XP)");
+        showToast("⭐ Palabra añadida a tu plan de repaso (+5 XP)");
       }
       saveState();
       renderMain();
@@ -982,8 +1409,13 @@
         delete state.masteredVocab[key];
       } else {
         state.masteredVocab[key] = true;
+        state.srs[key] = state.srs[key] || {
+          interval: 1, ease: 2.5, repetitions: 1,
+          dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          lastReviewed: new Date().toISOString()
+        };
         state.xp += 5;
-        showToast("✓ Tarjeta dominada (+5 XP)");
+        showToast("✓ Tarjeta añadida a repasos (+5 XP)");
       }
       saveState();
       fcIndex = (fcIndex + 1) % Math.max(1, fcDeck.length);
@@ -1091,6 +1523,15 @@
       fcFilter = e.target.value;
       fcIndex = 0;
       fcFlipped = false;
+      renderMain();
+    } else if (e.target.id === "speaking-level-select") {
+      speakingLevel = e.target.value;
+      speakingPromptIndex = 0;
+      clearSpeakingAudio();
+      renderMain();
+    } else if (e.target.id === "speaking-prompt-select") {
+      speakingPromptIndex = Number(e.target.value) || 0;
+      clearSpeakingAudio();
       renderMain();
     } else if (e.target.id === "verb-group-select") {
       verbGroup = e.target.value;
