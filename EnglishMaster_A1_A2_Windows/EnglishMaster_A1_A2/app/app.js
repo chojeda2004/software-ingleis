@@ -239,6 +239,9 @@
   }
 
   function navigate(view, modId) {
+    if (currentView === "speaking" && view !== "speaking" && speakingRecorder && speakingRecorder.state === "recording") {
+      speakingRecorder.stop();
+    }
     currentView = view;
     if (modId) {
       currentModuleId = modId;
@@ -589,14 +592,14 @@
       <div class="card">
         <div class="speaking-selectors">
           <label>Nivel
-            <select class="text-input" id="speaking-level-select">
+            <select class="text-input" id="speaking-level-select" ${isRecording ? "disabled" : ""}>
               <option value="all" ${speakingLevel === "all" ? "selected" : ""}>Todos los niveles</option>
               <option value="A1" ${speakingLevel === "A1" ? "selected" : ""}>A1</option>
               <option value="A2" ${speakingLevel === "A2" ? "selected" : ""}>A2</option>
             </select>
           </label>
           <label>Frase de práctica
-            <select class="text-input" id="speaking-prompt-select">${promptOptions}</select>
+            <select class="text-input" id="speaking-prompt-select" ${isRecording ? "disabled" : ""}>${promptOptions}</select>
           </label>
         </div>
         <div class="speaking-prompt">
