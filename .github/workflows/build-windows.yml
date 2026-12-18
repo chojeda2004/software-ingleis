@@ -33,8 +33,17 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install build dependency
-        run: python -m pip install --upgrade pip pyinstaller
+      - name: Install native desktop dependencies
+        run: python -m pip install --upgrade pip pyinstaller -r requirements.txt
+
+      - name: Download Microsoft WebView2 Evergreen Bootstrapper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "assets\MicrosoftEdgeWebview2Setup.exe"
+          if (!(Test-Path "assets\MicrosoftEdgeWebview2Setup.exe") -or (Get-Item "assets\MicrosoftEdgeWebview2Setup.exe").Length -lt 100000) {
+            throw "Microsoft WebView2 bootstrapper download is missing or incomplete."
+          }
 
       - name: Validate JavaScript and Python syntax
         shell: pwsh
@@ -45,8 +54,8 @@ jobs:
           node --check app/extras_data.js
           python -m py_compile main.py
 
-      - name: Build portable Windows EXE
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name EnglishMaster_A1_A2 --icon assets\icon.ico --add-data "app;app" main.py
+      - name: Build native desktop EXE
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name EnglishMaster_A1_A2 --icon assets\icon.ico --add-data "app;app" --add-data "assets\MicrosoftEdgeWebview2Setup.exe;assets" --collect-all webview --collect-all pythonnet --collect-all clr_loader --hidden-import clr --hidden-import webview.platforms.edgechromium main.py
 
       - name: Verify portable EXE
         shell: pwsh
@@ -69,8 +78,8 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           & $iscc installer.iss
-          if (!(Test-Path "release\EnglishMaster_A1_A2_Setup.exe")) {
-            throw "Inno Setup did not create the installer"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path "release\EnglishMaster_A1_A2_Setup.exe")) {
+            throw "Inno Setup failed to create the Windows installer."
           }
 
       - name: Upload portable EXE
