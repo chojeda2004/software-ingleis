@@ -38,26 +38,6 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{tmp}\{#WebViewBootstrapper}"; Parameters: "/silent /install"; StatusMsg: "Instalando el motor de ventana WebView2 de Microsoft..."; Flags: runhidden waituntilterminated ignoreerrors; Check: not IsWebView2RuntimeInstalled
+; El bootstrapper Evergreen es idempotente: instala WebView2 si falta y se actualiza si corresponde.
+Filename: "{tmp}\{#WebViewBootstrapper}"; Parameters: "/silent /install"; StatusMsg: "Comprobando el motor integrado WebView2 de Microsoft..."; Flags: runhidden waituntilterminated ignoreerrors
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-
-[Code]
-function HasRuntimeAt(RootKey: Integer; const SubKey: string): Boolean;
-var
-  Version: string;
-begin
-  Result := False;
-  if RegQueryStringValue(RootKey, SubKey, 'pv', Version) then
-    Result := (Version <> '') and (Version <> '0.0.0.0');
-end;
-
-function IsWebView2RuntimeInstalled: Boolean;
-const
-  ClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
-begin
-  Result := HasRuntimeAt(HKLM32, ClientKey);
-  if not Result and IsWin64 then
-    Result := HasRuntimeAt(HKLM64, ClientKey);
-  if not Result then
-    Result := HasRuntimeAt(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
-end;
