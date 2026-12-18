@@ -6,12 +6,21 @@ Programa interactivo de inglés diseñado desde cero (**MCER A1 Breakthrough →
 - **12 Módulos Completos (6 de nivel A1 + 6 de nivel A2)** con teoría profunda, fórmulas codificadas, tablas gramaticales, alertas de errores frecuentes de hispanohablantes, lecturas graduadas y vocabulario con fonética IPA.
 - **Audio nativo integrado (EE. UU. y Reino Unido)** a velocidad normal (1.0x) y lenta (0.7x) usando el motor de voz de Windows.
 - **Más de 120 ejercicios interactivos** con corrección explicativa inmediata: opción múltiple, completar espacios, constructor de oraciones (orden sintáctico), detección de errores y comprensión auditiva.
-- **Flashcards interactivas** con más de 180 palabras/expresiones clave y sistema de repaso.
+- **Flashcards interactivas** con 144 palabras/expresiones clave y un sistema real de **repetición espaciada adaptativa**: calificaciones Otra vez / Difícil / Bien / Fácil, intervalos automáticos, repaso diario y límite de 5 palabras nuevas al día.
 - **Laboratorio de Fonética IPA** y **Tabla Maestra de 65 Verbos Irregulares** con audio en las 3 columnas.
 - **Examen Diagnóstico** + **Examen Final Integrador estilo Cambridge A2 Key (30 preguntas)** con reporte y certificado de finalización.
 
 ---
 
+## Nuevo sistema de aprendizaje adaptativo
+- **Repaso Inteligente** en el menú principal y en el panel de inicio.
+- Las palabras vencidas aparecen antes que las nuevas; al calificarlas, el programa calcula el siguiente intervalo según la dificultad.
+- El botón **Otra vez** programa un nuevo intento en 15 minutos; **Difícil**, **Bien** y **Fácil** aplican intervalos progresivos.
+- Se incorporan un objetivo inicial de 5 repasos diarios, racha de estudio y seguimiento de actividad.
+- El progreso anterior se conserva: las palabras que ya estaban marcadas como dominadas se migran al nuevo plan sin borrar los datos existentes.
+- Todo el sistema utiliza almacenamiento local y funciona sin depender de servicios externos.
+
+---
 ## 3 formas de usarlo o generar tu `.exe`
 
 ### Opción 1: Usar el programa HOY en 2 segundos (sin compilar)
