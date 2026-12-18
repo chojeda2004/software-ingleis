@@ -69,10 +69,12 @@ def is_webview2_runtime_installed() -> bool:
     except ImportError:
         return False
 
+    machine_key = r"SOFTWARE\Microsoft\EdgeUpdate\Clients" + "\\" + WEBVIEW2_CLIENT_ID
+    user_key = r"Software\Microsoft\EdgeUpdate\Clients" + "\\" + WEBVIEW2_CLIENT_ID
     locations = [
-        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\EdgeUpdate\Clients\\" + WEBVIEW2_CLIENT_ID, winreg.KEY_WOW64_32KEY),
-        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\EdgeUpdate\Clients\\" + WEBVIEW2_CLIENT_ID, winreg.KEY_WOW64_64KEY),
-        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\EdgeUpdate\Clients\\" + WEBVIEW2_CLIENT_ID, 0),
+        (winreg.HKEY_LOCAL_MACHINE, machine_key, winreg.KEY_WOW64_32KEY),
+        (winreg.HKEY_LOCAL_MACHINE, machine_key, winreg.KEY_WOW64_64KEY),
+        (winreg.HKEY_CURRENT_USER, user_key, 0),
     ]
 
     for root, key_path, view_flag in locations:
