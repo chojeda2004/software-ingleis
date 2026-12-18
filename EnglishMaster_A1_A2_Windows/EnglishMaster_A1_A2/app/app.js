@@ -32,6 +32,12 @@
   let fcIndex = 0;
   let fcFlipped = false;
   let reviewRevealed = false;
+  let speakingLevel = "all";
+  let speakingPromptIndex = 0;
+  let speakingRecorder = null;
+  let speakingStream = null;
+  let speakingChunks = [];
+  let speakingAudioUrl = null;
   let fcDeck = [];
   let verbSearch = "";
   let verbGroup = "all";
@@ -268,6 +274,9 @@
     } else if (currentView === "review") {
       titleEl.textContent = "Repaso Inteligente · Memoria Espaciada";
       main.innerHTML = renderReviewView();
+    } else if (currentView === "speaking") {
+      titleEl.textContent = "Speaking Studio · Práctica Oral";
+      main.innerHTML = renderSpeakingView();
     } else if (currentView === "phonetics") {
       titleEl.textContent = "Laboratorio de Fonética y Pronunciación IPA";
       main.innerHTML = renderPhoneticsView();
@@ -489,6 +498,131 @@
       <div class="review-session-note">Se presentan primero las palabras vencidas y luego hasta ${DAILY_NEW_LIMIT} palabras nuevas al día.</div>
     </div>`;
   }
+
+
+  // --- Speaking Studio: local recording and self-comparison ---
+  function getSpeakingPrompts() {
+    return ALL_MODULES.flatMap(mod => mod.vocab.map(v => ({
+      en: v.ex,
+      es: v.es,
+      ipa: v.ipa,
+      word: v.en,
+      modCode: mod.code,
+      level: mod.level
+    })));
+  }
+
+  function getVisibleSpeakingPrompts() {
+    return getSpeakingPrompts().filter(item => speakingLevel === "all" || item.level === speakingLevel);
+  }
+
+  function clearSpeakingAudio() {
+    if (speakingAudioUrl) URL.revokeObjectURL(speakingAudioUrl);
+    speakingAudioUrl = null;
+  }
+
+  async function startSpeakingRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      showToast("Tu navegador no permite grabar audio en esta ventana. Prueba con Edge o Chrome actualizado.");
+      return;
+    }
+    try {
+      speakingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      speakingChunks = [];
+      const recorder = new MediaRecorder(speakingStream);
+      speakingRecorder = recorder;
+      recorder.addEventListener("dataavailable", event => {
+        if (event.data && event.data.size > 0) speakingChunks.push(event.data);
+      });
+      recorder.addEventListener("error", () => {
+        if (speakingStream) speakingStream.getTracks().forEach(track => track.stop());
+        speakingStream = null;
+        speakingRecorder = null;
+        showToast("No se pudo completar la grabación.");
+        renderMain();
+      });
+      recorder.addEventListener("stop", () => {
+        if (speakingStream) speakingStream.getTracks().forEach(track => track.stop());
+        speakingStream = null;
+        const mimeType = speakingChunks[0]?.type || recorder.mimeType || "audio/webm";
+        const blob = new Blob(speakingChunks, { type: mimeType });
+        clearSpeakingAudio();
+        speakingAudioUrl = URL.createObjectURL(blob);
+        speakingRecorder = null;
+        recordActivity("exercise");
+        saveState();
+        renderMain();
+        showToast("Grabación lista. Escúchate y compárala con el modelo.");
+      });
+      recorder.start();
+      renderMain();
+      showToast("Grabando… Lee la frase en voz alta.");
+    } catch (error) {
+      if (speakingStream) speakingStream.getTracks().forEach(track => track.stop());
+      speakingStream = null;
+      speakingRecorder = null;
+      showToast(error && error.name === "NotAllowedError"
+        ? "No concediste permiso para usar el micrófono."
+        : "No se pudo acceder al micrófono.");
+    }
+  }
+
+  function renderSpeakingView() {
+    const prompts = getVisibleSpeakingPrompts();
+    if (!prompts.length) return `<div class="container"><div class="card">No hay frases disponibles en este nivel.</div></div>`;
+    if (speakingPromptIndex >= prompts.length) speakingPromptIndex = 0;
+    const item = prompts[speakingPromptIndex];
+    const isRecording = Boolean(speakingRecorder && speakingRecorder.state === "recording");
+    const promptOptions = prompts.map((p, idx) =>
+      `<option value="${idx}" ${idx === speakingPromptIndex ? "selected" : ""}>${esc(p.modCode)} · ${esc(p.word)}</option>`
+    ).join("");
+
+    return `<div class="container">
+      <div class="card speaking-intro">
+        <div>
+          <span class="review-eyebrow">PRÁCTICA ORAL</span>
+          <h2>Speaking Studio</h2>
+          <p>Escucha, pronuncia, graba tu voz y compárala con el ejemplo. Practica sin enviar grabaciones a servidores.</p>
+        </div>
+        <div class="speaking-mic-icon">🎙️</div>
+      </div>
+      <div class="card">
+        <div class="speaking-selectors">
+          <label>Nivel
+            <select class="text-input" id="speaking-level-select">
+              <option value="all" ${speakingLevel === "all" ? "selected" : ""}>Todos los niveles</option>
+              <option value="A1" ${speakingLevel === "A1" ? "selected" : ""}>A1</option>
+              <option value="A2" ${speakingLevel === "A2" ? "selected" : ""}>A2</option>
+            </select>
+          </label>
+          <label>Frase de práctica
+            <select class="text-input" id="speaking-prompt-select">${promptOptions}</select>
+          </label>
+        </div>
+        <div class="speaking-prompt">
+          <div class="review-card-top"><span class="badge ${item.level === "A1" ? "badge-a1" : "badge-a2"}">${esc(item.modCode)} · ${esc(item.level)}</span><span class="review-eyebrow">LEE EN VOZ ALTA</span></div>
+          <div class="speaking-word">${esc(item.word)}</div>
+          <div class="review-ipa">${esc(item.ipa || "")}</div>
+          <div class="speaking-sentence">“${esc(item.en)}”</div>
+          <div class="speaking-translation">${esc(item.es)}</div>
+          <button class="btn btn-outline" data-speak="${esc(item.en)}">🔊 Escuchar pronunciación modelo</button>
+        </div>
+        <div class="speaking-controls">
+          <button class="btn btn-primary" id="speaking-record-btn" ${isRecording ? "disabled" : ""}>● Empezar a grabar</button>
+          <button class="btn btn-outline" id="speaking-stop-btn" ${isRecording ? "" : "disabled"}>■ Detener grabación</button>
+          <button class="btn btn-outline" id="speaking-next-btn" ${isRecording ? "disabled" : ""}>Siguiente frase →</button>
+        </div>
+        ${isRecording ? '<div class="speaking-status"><span class="recording-dot"></span> Grabando desde tu micrófono…</div>' : ""}
+        <div class="speaking-playback">
+          <strong>Tu grabación</strong>
+          ${speakingAudioUrl ? `<audio controls preload="metadata" src="${esc(speakingAudioUrl)}"></audio>` : '<p class="muted">Todavía no has grabado esta frase. Tu audio aparecerá aquí al detener la grabación.</p>'}
+        </div>
+      </div>
+      <div class="cefr-box"><strong>Cómo practicar:</strong> 1) escucha el modelo; 2) repite intentando copiar los sonidos y el ritmo; 3) graba tu voz; 4) escucha ambas versiones y repite. La aplicación no califica automáticamente tu pronunciación.</div>
+    </div>`;
+  }
+
+  // --- End Speaking Studio ---
 
   // --- End Adaptive Learning ---
 
@@ -1099,6 +1233,28 @@
       return;
     }
 
+    if (e.target.id === "speaking-record-btn") {
+      startSpeakingRecording();
+      return;
+    }
+
+    if (e.target.id === "speaking-stop-btn") {
+      if (speakingRecorder && speakingRecorder.state === "recording") speakingRecorder.stop();
+      return;
+    }
+
+    if (e.target.id === "speaking-next-btn") {
+      const prompts = getVisibleSpeakingPrompts();
+      if (speakingRecorder && speakingRecorder.state === "recording") {
+        showToast("Detén la grabación antes de cambiar de frase.");
+        return;
+      }
+      speakingPromptIndex = (speakingPromptIndex + 1) % Math.max(1, prompts.length);
+      clearSpeakingAudio();
+      renderMain();
+      return;
+    }
+
     if (e.target.id === "review-reveal-btn") {
       reviewRevealed = true;
       renderMain();
@@ -1364,6 +1520,15 @@
       fcFilter = e.target.value;
       fcIndex = 0;
       fcFlipped = false;
+      renderMain();
+    } else if (e.target.id === "speaking-level-select") {
+      speakingLevel = e.target.value;
+      speakingPromptIndex = 0;
+      clearSpeakingAudio();
+      renderMain();
+    } else if (e.target.id === "speaking-prompt-select") {
+      speakingPromptIndex = Number(e.target.value) || 0;
+      clearSpeakingAudio();
       renderMain();
     } else if (e.target.id === "verb-group-select") {
       verbGroup = e.target.value;
