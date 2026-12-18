@@ -20,7 +20,7 @@
     finalExamDate: null,
     srs: {},                 // { vocabKey: { dueAt, interval, ease, repetitions, lastReviewed } }
     activityLog: {},         // { "YYYY-MM-DD": { reviews, newCards, exercises } }
-    dailyGoal: 10
+    dailyGoal: 5
   });
 
   let state = defaultState();
@@ -121,7 +121,7 @@
     state = Object.assign(defaultState(), loaded || {});
     state.srs = state.srs && typeof state.srs === "object" ? state.srs : {};
     state.activityLog = state.activityLog && typeof state.activityLog === "object" ? state.activityLog : {};
-    state.dailyGoal = Math.max(5, Math.min(30, Number(state.dailyGoal) || 10));
+    state.dailyGoal = Math.max(5, Math.min(30, Number(state.dailyGoal) || 5));
 
     // Migración compatible: las palabras que ya estaban marcadas como dominadas
     // pasan al sistema nuevo con su primer repaso programado para mañana.
@@ -385,7 +385,7 @@
 
     if (rating === "again") {
       repetitions = 0;
-      interval = 0.25; // vuelve a aparecer tras 15 minutos
+      interval = 15 / (24 * 60); // vuelve a aparecer tras 15 minutos
       ease = Math.max(1.3, ease - 0.2);
       delete state.masteredVocab[item.key];
     } else if (rating === "hard") {
@@ -478,12 +478,12 @@
       ${header}
       <div class="review-card-wrap">
         <div class="review-word-card">
-          <div class="review-card-top"><span class="badge badge-a1">${esc(card.modCode)} · ${esc(card.level)}</span><span class="review-eyebrow">${label}</span></div>
+          <div class="review-card-top"><span class="badge ${card.level === "A1" ? "badge-a1" : "badge-a2"}">${esc(card.modCode)} · ${esc(card.level)}</span><span class="review-eyebrow">${label}</span></div>
           <div class="review-word">${esc(card.en)}</div>
           <div class="review-ipa">${esc(card.ipa || "")}</div>
           <button class="speak-btn" data-speak="${esc(card.en)}">🔊 Escuchar palabra</button>
           ${answer}
-          <div class="review-card-foot">${schedule ? `Repasos completados: ${schedule.repetitions || 0} · Intervalo: ${schedule.interval || 0} días` : "Primera vez que estudias esta tarjeta"}</div>
+          <div class="review-card-foot">${schedule ? `Repasos completados: ${schedule.repetitions || 0} · Próximo intervalo: ${(schedule.interval || 0) < 1 ? Math.round((schedule.interval || 0) * 1440) + " min" : (schedule.interval || 0) + " días"}` : "Primera vez que estudias esta tarjeta"}</div>
         </div>
       </div>
       <div class="review-session-note">Se presentan primero las palabras vencidas y luego hasta ${DAILY_NEW_LIMIT} palabras nuevas al día.</div>
