@@ -8,6 +8,7 @@ Programa interactivo de inglés diseñado desde cero (**MCER A1 Breakthrough →
 - **120 ejercicios interactivos** con corrección explicativa inmediata: opción múltiple, completar espacios, constructor de oraciones (orden sintáctico), detección de errores y comprensión auditiva.
 - **Flashcards interactivas** con 144 palabras/expresiones clave y un sistema real de **repetición espaciada adaptativa**: calificaciones Otra vez / Difícil / Bien / Fácil, intervalos automáticos, repaso diario y límite de 5 palabras nuevas al día.
 - **Laboratorio de Fonética IPA** y **Tabla Maestra de 65 Verbos Irregulares** con audio en las 3 columnas.
+- **Speaking Studio**: escucha frases modelo, graba tu pronunciación con el micrófono y reproduce tu audio para compararlo. La grabación se procesa localmente y no se envía a servidores.
 - **Examen Diagnóstico** + **Examen Final Integrador estilo Cambridge A2 Key (30 preguntas)** con reporte y certificado de finalización.
 
 ---
