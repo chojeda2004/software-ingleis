@@ -39,5 +39,5 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 ; El bootstrapper Evergreen es idempotente: instala WebView2 si falta y se actualiza si corresponde.
-Filename: "{tmp}\{#WebViewBootstrapper}"; Parameters: "/silent /install"; StatusMsg: "Comprobando el motor integrado WebView2 de Microsoft..."; Flags: runhidden waituntilterminated ignoreerrors
+Filename: "{tmp}\{#WebViewBootstrapper}"; Parameters: "/silent /install"; StatusMsg: "Comprobando el motor integrado WebView2 de Microsoft..."; Flags: runhidden
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
