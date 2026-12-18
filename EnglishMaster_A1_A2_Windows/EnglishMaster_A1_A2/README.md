@@ -5,7 +5,7 @@ Programa interactivo de inglés diseñado desde cero (**MCER A1 Breakthrough →
 ## ¿Qué incluye el programa?
 - **12 Módulos Completos (6 de nivel A1 + 6 de nivel A2)** con teoría profunda, fórmulas codificadas, tablas gramaticales, alertas de errores frecuentes de hispanohablantes, lecturas graduadas y vocabulario con fonética IPA.
 - **Audio nativo integrado (EE. UU. y Reino Unido)** a velocidad normal (1.0x) y lenta (0.7x) usando el motor de voz de Windows.
-- **Más de 120 ejercicios interactivos** con corrección explicativa inmediata: opción múltiple, completar espacios, constructor de oraciones (orden sintáctico), detección de errores y comprensión auditiva.
+- **120 ejercicios interactivos** con corrección explicativa inmediata: opción múltiple, completar espacios, constructor de oraciones (orden sintáctico), detección de errores y comprensión auditiva.
 - **Flashcards interactivas** con 144 palabras/expresiones clave y un sistema real de **repetición espaciada adaptativa**: calificaciones Otra vez / Difícil / Bien / Fácil, intervalos automáticos, repaso diario y límite de 5 palabras nuevas al día.
 - **Laboratorio de Fonética IPA** y **Tabla Maestra de 65 Verbos Irregulares** con audio en las 3 columnas.
 - **Examen Diagnóstico** + **Examen Final Integrador estilo Cambridge A2 Key (30 preguntas)** con reporte y certificado de finalización.
